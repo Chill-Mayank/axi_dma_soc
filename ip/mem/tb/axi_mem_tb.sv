@@ -10,6 +10,10 @@
 //          (Part D1: requests the memory must answer with SLVERR),
 //          then random writes and reads running at the same time,
 //          some of them wrong on purpose, with coverage
+//        - Part D2: the rule checker (ip/mem/sva/axi_mem_sva.sv)
+//          watches every wire while the tests run. With SVA_ON
+//          defined, its report is printed and its problems count
+//          as errors. (Icarus has no SVA, so it runs without it.)
 //        Inputs change on the FALLING clock edge; the memory
 //        acts on the RISING edge.
 // ============================================================
@@ -313,7 +317,9 @@ module axi_mem_tb;
   task automatic make_bad(inout longint addr, inout int len, inout int size,
                           inout logic [1:0] burst);
     case ($urandom_range(4))
-      0:       size = SIZE_FULL + 1;                          // 8-byte beats, 4-byte bus
+      0:       begin                                          // 8-byte beats on a 4-byte bus,
+                 size = SIZE_FULL + 1;  len = len / 2;        // half as many, so the burst stays
+               end                                            // in its half (never crosses 4KB)
       1:       burst = 2'b11;                                 // reserved burst type
       2:       begin burst = BURST_WRAP;  len = 2;  end       // WRAP with 3 beats
       3:       begin burst = BURST_WRAP;  len = 3;  addr = addr | 2;  end  // WRAP start not lined up
@@ -394,6 +400,18 @@ module axi_mem_tb;
     repeat (3) @(negedge clk);
     rst_n = 1;
     @(negedge clk);
+
+    // ----- Part D2 demo (only with +BREAK_4K on the command line) -----
+    // The testbench breaks a MASTER rule on purpose: an INCR burst that
+    // crosses a 4KB boundary. The data checks cannot see this; only the
+    // rule checker can, so this run must end in FAIL with an [SVA] line.
+    if ($test$plusargs("BREAK_4K")) begin
+      $display("Demo: +BREAK_4K - an INCR burst from 0xFF8 across the 4KB boundary at 0x1000");
+      for (int n = 0; n < 4; n++) begin
+        beat_data.push_back(32'h4C00_0000 + n);  beat_strb.push_back('1);
+      end
+      write_burst(1, 'hFF8, 3, SIZE_FULL, BURST_INCR);
+    end
 
     // ----- Writes (each checked by reading the whole memory back) -----
     $display("Test 1: fill all 256 bytes (one 64-beat INCR burst)");
@@ -577,6 +595,10 @@ module axi_mem_tb;
     show_bin("bad write requests (SLVERR)",        cov_w_bad);
     show_bin("WLAST mistakes (SLVERR)",            cov_wlast_bad);
     show_bin("bad read requests (SLVERR)",         cov_r_bad);
+
+`ifdef SVA_ON
+    errors += dut.u_sva.report();     // rule checker results (Part D2)
+`endif
 
     if (errors == 0) $display("PASS");
     else             $display("FAIL: %0d error(s)", errors);
