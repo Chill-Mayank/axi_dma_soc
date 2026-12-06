@@ -14,6 +14,9 @@
 //          watches every wire while the tests run. With SVA_ON
 //          defined, its report is printed and its problems count
 //          as errors. (Icarus has no SVA, so it runs without it.)
+//        - Part D3: coverage bin "AR taken while a write is open",
+//          added after bug injection showed the tests never started
+//          a read while a write burst was running.
 //        Inputs change on the FALLING clock edge; the memory
 //        acts on the RISING edge.
 // ============================================================
@@ -287,6 +290,18 @@ module axi_mem_tb;
   always @(posedge clk)
     if (wvalid && wready && rvalid && rready) same_clk++;
 
+  // A read address taken while a write burst is open (AW taken, B not
+  // yet taken). The two sides must never wait for each other; the DMA
+  // reads and writes at the same time. (Found by bug injection, 3D3.)
+  logic w_open = 0;
+  int   r_during_w = 0;
+  always @(posedge clk) begin
+    if (rst_n && arvalid && arready && w_open) r_during_w++;
+    if (!rst_n)                 w_open <= 0;
+    else if (awvalid && awready) w_open <= 1;
+    else if (bvalid && bready)   w_open <= 0;
+  end
+
   task automatic show_bin(input string what, input int hits);
     if (hits > 0) $display("  [COV]  %-36s hit %0d times", what, hits);
     else begin
@@ -390,7 +405,7 @@ module axi_mem_tb;
 
   // ---------------- Tests ----------------
   initial begin
-    int err_start, same_start;
+    int err_start, same_start, rdw_start;
     awvalid = 0;  wvalid = 0;  bready = 0;  wlast = 0;
     awid = '0;  awaddr = '0;  awlen = '0;  awsize = '0;  awburst = '0;
     wdata = '0;  wstrb = '0;
@@ -570,6 +585,7 @@ module axi_mem_tb;
     // and the reader the other half, so every read has a known answer.
     $display("Test 26: random writes and reads at the same time (300 + 300 bursts, some wrong on purpose)");
     same_start = same_clk;
+    rdw_start  = r_during_w;
     for (int round = 0; round < 6; round++) begin
       fork
         for (int k = 0; k < 50; k++) random_write((round % 2) ? 128 : 0);
@@ -592,6 +608,7 @@ module axi_mem_tb;
     show_bin("slow BREADY",                        cov_b_wait);
     show_bin("slow RREADY",                        cov_r_wait);
     show_bin("W and R beats in the same clock",    same_clk - same_start);
+    show_bin("AR taken while a write is open",     r_during_w - rdw_start);
     show_bin("bad write requests (SLVERR)",        cov_w_bad);
     show_bin("WLAST mistakes (SLVERR)",            cov_wlast_bad);
     show_bin("bad read requests (SLVERR)",         cov_r_bad);

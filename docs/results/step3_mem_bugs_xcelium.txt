@@ -1,0 +1,46 @@
+Bug injection for axi_mem (Step 3): simulator xrun, seed 1
+Each bug is planted in a copy of the file; the real files are not changed.
+Baseline (no bug): PASS
+
+id   planted bug                                    result  seen by   first message
+W1   WSTRB ignored: every byte is written           CAUGHT  testbench [FAIL] t=2185000 ps: only bytes 0 and 2 changed: beat 8 from 0x20, lane 1 = bb, expected 00
+W2   WRAP burst address goes up like INCR           CAUGHT  testbench [FAIL] t=3685000 ps: beats went to 0x48, 0x4C, 0x40, 0x44: beat 16 from 0x40, lane 0 = 10, expected 02
+W3   FIXED burst address goes up like INCR          CAUGHT  testbench [FAIL] t=2935000 ps: all beats hit 0x30; the last one stays: beat 12 from 0x30, lane 0 = 00, expected 03
+W4   narrow beats: address always goes up by 4      CAUGHT  testbench [FAIL] t=4435000 ps: bytes C0..C3 landed at 0x50..0x53: beat 20 from 0x50, lane 1 = 00, expected c1
+W5   BID not saved (always 0)                       CAUGHT  both      [SVA] t=695000 ps: B: BID is not the AWID of the burst
+W6   B answer one beat early                        CAUGHT  both      [SVA] t=685000 ps: B: the answer came before all W beats of the burst
+R1   first read beat taken from the old address     CAUGHT  testbench [FAIL] t=10255000 ps: Test 11: beat 0 from 0x10, lane 0 = c0, expected c4
+R2   read burst ignores ARBURST (always INCR)       CAUGHT  testbench [FAIL] t=10315000 ps: Test 12: beat 1 from 0x30, lane 0 = cd, expected cc
+R3   RID not saved (always 0)                       CAUGHT  both      [SVA] t=715000 ps: R: RID is not the ARID of the burst
+R4   RLAST never set after the first beat           CAUGHT  both      [SVA] t=1345000 ps: R: RLAST is not on the last beat (or is on another beat)
+R5   RDATA changes while RREADY is low              CAUGHT  both      [SVA] t=10485000 ps: R: RVALID dropped, or RDATA/RID/RRESP/RLAST changed, before RREADY
+R6   read waits for the write side (no overlap)     CAUGHT  testbench [HOLE] AR taken while a write is open       NEVER hit
+E1   BRESP always OKAY                              CAUGHT  testbench [FAIL] t=14225000 ps: BRESP = OKAY, expected SLVERR
+E2   bad write still stored                         CAUGHT  testbench [FAIL] t=14245000 ps: Test 19 memory check: beat 0 from 0x0, lane 2 = ad, expected 00
+E3   reserved burst type accepted                   CAUGHT  testbench [FAIL] t=14965000 ps: BRESP = OKAY, expected SLVERR
+E4   WRAP length not checked                        CAUGHT  testbench [FAIL] t=15715000 ps: BRESP = OKAY, expected SLVERR
+E5   WRAP start alignment not checked               CAUGHT  testbench [FAIL] t=16465000 ps: BRESP = OKAY, expected SLVERR
+E6   FIXED length not checked                       CAUGHT  testbench [FAIL] t=17355000 ps: BRESP = OKAY, expected SLVERR
+E7   beat size not checked                          CAUGHT  testbench [FAIL] t=14225000 ps: BRESP = OKAY, expected SLVERR
+E8   wrong WLAST on the last beat ignored           CAUGHT  testbench [FAIL] t=18955000 ps: BRESP = OKAY, expected SLVERR
+E9   WLAST error not remembered                     CAUGHT  testbench [FAIL] t=18245000 ps: BRESP = OKAY, expected SLVERR
+E10  bad read leaks the first beat                  CAUGHT  testbench [FAIL] t=14895000 ps: Test 19 read: beat 0 RDATA = 18000000, expected 0 (error beat)
+E11  bad read leaks later beats                     CAUGHT  testbench [FAIL] t=14905000 ps: Test 19 read: beat 1 RDATA = 18000002, expected 0 (error beat)
+E12  bad read cut short (1 beat)                    CAUGHT  both      [SVA] t=14895000 ps: R: RLAST is not on the last beat (or is on another beat)
+E13  write error flag never cleared                 CAUGHT  testbench [FAIL] t=18625000 ps: Test 24 memory check: beat 36 from 0x90, lane 0 = e4, expected 00
+E14  WLAST error flag never cleared                 CAUGHT  testbench [FAIL] t=19965000 ps: BRESP = SLVERR, expected OKAY
+E15  read error never cleared                       CAUGHT  testbench [FAIL] t=14985000 ps: Test 20 memory check: RRESP = SLVERR on beat 0, expected OKAY
+E16  WLAST mistake blocks storing                   CAUGHT  testbench [FAIL] t=18625000 ps: Test 24 memory check: beat 36 from 0x90, lane 0 = e4, expected 00
+E17  SLVERR only on the first read beat             CAUGHT  testbench [FAIL] t=14905000 ps: Test 19 read: RRESP = OKAY on beat 1, expected SLVERR
+S1   BID changes while B waits                      CAUGHT  both      [SVA] t=6325000 ps: B: BVALID dropped, or BID/BRESP changed, before BREADY
+S2   RLAST one beat early                           CAUGHT  both      [SVA] t=1335000 ps: R: RLAST is not on the last beat (or is on another beat)
+S3   RID changes during a burst                     CAUGHT  both      [SVA] t=725000 ps: R: RID is not the ARID of the burst
+S4   BVALID high in reset                           CAUGHT  both      [SVA] t=5000 ps: reset: BVALID or RVALID is high during reset
+S5   EXOKAY instead of SLVERR                       CAUGHT  both      [SVA] t=14225000 ps: B: BRESP is not OKAY or SLVERR
+S6   W beats taken before the address               CAUGHT  both      [SVA] t=45000 ps: W: the memory took a W beat with no burst open (or one beat too many)
+T1   TB changes WDATA while waiting for WREADY      CAUGHT  both      [SVA] t=55000 ps: W: WVALID dropped, or WDATA/WSTRB/WLAST changed, before WREADY
+T2   TB sends an INCR burst across 4KB              CAUGHT  checker   [SVA] t=1355000 ps: AW: INCR burst crosses a 4KB boundary
+T3   TB ARVALID high in reset                       CAUGHT  both      [SVA] t=5000 ps: reset: AWVALID, WVALID or ARVALID is high during reset
+T4   TB never sets ARVALID before the first read (X CAUGHT  checker   [SVA] t=5000 ps: reset: AWVALID, WVALID or ARVALID is high during reset
+
+Caught 39 of 39 planted bugs
