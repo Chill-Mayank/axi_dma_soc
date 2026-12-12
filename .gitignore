@@ -12,3 +12,4 @@ waves.shm/
 # My Mac Junk and my Setting
 .DS_Store
 .vscode/
+fpga/synth/out/
