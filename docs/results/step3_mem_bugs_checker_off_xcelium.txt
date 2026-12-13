@@ -1,0 +1,46 @@
+Bug injection for axi_mem (Step 3): simulator xrun, seed 1, checker OFF (testbench only)
+Each bug is planted in a copy of the file; the real files are not changed.
+Baseline (no bug): PASS  (5 s)
+
+id   planted bug                                  result  seen by      tb_ns   sva_ns  sec  first message
+W1   WSTRB ignored: every byte is written         CAUGHT  testbench     2185        -    4  [FAIL] t=2185000 ps: only bytes 0 and 2 changed: beat 8 from 0x20, lane 1 = bb, expected 0
+W2   WRAP burst address goes up like INCR         CAUGHT  testbench     3685        -    7  [FAIL] t=3685000 ps: beats went to 0x48, 0x4C, 0x40, 0x44: beat 16 from 0x40, lane 0 = 10,
+W3   FIXED burst address goes up like INCR        CAUGHT  testbench     2935        -    6  [FAIL] t=2935000 ps: all beats hit 0x30; the last one stays: beat 12 from 0x30, lane 0 = 0
+W4   narrow beats: address always goes up by 4    CAUGHT  testbench     4435        -    7  [FAIL] t=4435000 ps: bytes C0..C3 landed at 0x50..0x53: beat 20 from 0x50, lane 1 = 00, ex
+W5   BID not saved (always 0)                     CAUGHT  testbench      695        -    5  [FAIL] t=695000 ps: BID = 0, expected 1
+W6   B answer one beat early                      CAUGHT  testbench      685        -    7  [FAIL] t=685000 ps: BVALID before the last W beat
+R1   first read beat taken from the old address   CAUGHT  testbench    10255        -    5  [FAIL] t=10255000 ps: Test 11: beat 0 from 0x10, lane 0 = c0, expected c4
+R2   read burst ignores ARBURST (always INCR)     CAUGHT  testbench    10315        -    9  [FAIL] t=10315000 ps: Test 12: beat 1 from 0x30, lane 0 = cd, expected cc
+R3   RID not saved (always 0)                     CAUGHT  testbench      715        -   15  [FAIL] t=715000 ps: every byte holds the fill pattern: RID = 0, expected 15
+R4   RLAST never set after the first beat         CAUGHT  testbench     1345        -    4  [FAIL] t=1345000 ps: every byte holds the fill pattern: RLAST = 0 on beat 63 of 64
+R5   RDATA changes while RREADY is low            CAUGHT  testbench    10480        -    4  [FAIL] t=10480000 ps: Test 16: RDATA changed before RREADY
+R6   read waits for the write side (no overlap)   CAUGHT  testbench      end        -    3  [HOLE] AR taken while a write is open       NEVER hit
+E1   BRESP always OKAY                            CAUGHT  testbench    14225        -    4  [FAIL] t=14225000 ps: BRESP = OKAY, expected SLVERR
+E2   bad write still stored                       CAUGHT  testbench    14245        -   11  [FAIL] t=14245000 ps: Test 19 memory check: beat 0 from 0x0, lane 2 = ad, expected 00
+E3   reserved burst type accepted                 CAUGHT  testbench    14965        -   11  [FAIL] t=14965000 ps: BRESP = OKAY, expected SLVERR
+E4   WRAP length not checked                      CAUGHT  testbench    15715        -    6  [FAIL] t=15715000 ps: BRESP = OKAY, expected SLVERR
+E5   WRAP start alignment not checked             CAUGHT  testbench    16465        -    6  [FAIL] t=16465000 ps: BRESP = OKAY, expected SLVERR
+E6   FIXED length not checked                     CAUGHT  testbench    17355        -    6  [FAIL] t=17355000 ps: BRESP = OKAY, expected SLVERR
+E7   beat size not checked                        CAUGHT  testbench    14225        -    5  [FAIL] t=14225000 ps: BRESP = OKAY, expected SLVERR
+E8   wrong WLAST on the last beat ignored         CAUGHT  testbench    18955        -    6  [FAIL] t=18955000 ps: BRESP = OKAY, expected SLVERR
+E9   WLAST error not remembered                   CAUGHT  testbench    18245        -    7  [FAIL] t=18245000 ps: BRESP = OKAY, expected SLVERR
+E10  bad read leaks the first beat                CAUGHT  testbench    14895        -    5  [FAIL] t=14895000 ps: Test 19 read: beat 0 RDATA = 18000000, expected 0 (error beat)
+E11  bad read leaks later beats                   CAUGHT  testbench    14905        -    3  [FAIL] t=14905000 ps: Test 19 read: beat 1 RDATA = 18000002, expected 0 (error beat)
+E12  bad read cut short (1 beat)                  CAUGHT  testbench    14895        -    4  [FAIL] t=14895000 ps: Test 19 read: RLAST = 1 on beat 0 of 2
+E13  write error flag never cleared               CAUGHT  testbench    18625        -    3  [FAIL] t=18625000 ps: Test 24 memory check: beat 36 from 0x90, lane 0 = e4, expected 00
+E14  WLAST error flag never cleared               CAUGHT  testbench    19965        -    5  [FAIL] t=19965000 ps: BRESP = SLVERR, expected OKAY
+E15  read error never cleared                     CAUGHT  testbench    14985        -    3  [FAIL] t=14985000 ps: Test 20 memory check: RRESP = SLVERR on beat 0, expected OKAY
+E16  WLAST mistake blocks storing                 CAUGHT  testbench    18625        -    6  [FAIL] t=18625000 ps: Test 24 memory check: beat 36 from 0x90, lane 0 = e4, expected 00
+E17  SLVERR only on the first read beat           CAUGHT  testbench    14905        -    4  [FAIL] t=14905000 ps: Test 19 read: RRESP = OKAY on beat 1, expected SLVERR
+S1   BID changes while B waits                    CAUGHT  testbench     6355        -    7  [FAIL] t=6355000 ps: BID = 14, expected 9
+S2   RLAST one beat early                         CAUGHT  testbench     1335        -    6  [FAIL] t=1335000 ps: every byte holds the fill pattern: RLAST = 1 on beat 62 of 64
+S3   RID changes during a burst                   CAUGHT  testbench      725        -    5  [FAIL] t=725000 ps: every byte holds the fill pattern: RID = 8, expected 15
+S4   BVALID high in reset                         CAUGHT  testbench       45        -    4  [FAIL] t=45000 ps: BVALID before the last W beat
+S5   EXOKAY instead of SLVERR                     CAUGHT  testbench    14225        -    5  [FAIL] t=14225000 ps: BRESP = EXOKAY, expected SLVERR
+S6   W beats taken before the address             CAUGHT  testbench  timeout        -    4  FAIL: timeout (a handshake never finished)
+T1   TB changes WDATA while waiting for WREADY    CAUGHT  testbench      715        -    4  [FAIL] t=715000 ps: every byte holds the fill pattern: beat 0 from 0x0, lane 0 = ff, expec
+T2   TB sends an INCR burst across 4KB            MISSED  -                -        -    6  
+T3   TB ARVALID high in reset                     CAUGHT  testbench       45        -    8  [FAIL] t=45000 ps: RVALID with no read in progress
+T4   TB never sets ARVALID before the first read  MISSED  -                -        -    6  
+
+Caught 37 of 39 planted bugs

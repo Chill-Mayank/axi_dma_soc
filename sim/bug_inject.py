@@ -7,15 +7,25 @@
 #        test FAILS. A bug that still gives PASS is a hole in
 #        the tests. The real files are never changed.
 # Use  : cd sim
-#        python3 bug_inject.py              (Xcelium, all bugs)
+#        python3 bug_inject.py              (Xcelium, all bugs, checker on)
 #        python3 bug_inject.py W1 E8        (only these bugs)
-#        python3 bug_inject.py --sim verilator
-# Out  : sim/out/bugs/<id>/ (one run folder per bug)
-#        sim/out/bugs/summary.txt (the table printed at the end)
+#        python3 bug_inject.py --no-sva     (checker off: testbench only)
+#        python3 bug_inject.py --sim verilator --jobs 2
+#        python3 bug_inject.py --sim xsim   (Vivado simulator; source
+#                 Vivado's settings64.sh first)
+#        (--jobs runs bugs in parallel; keep 1 on the Cadence server)
+# Out  : sim/out/bugs/<sim>_<sva|tbonly>/<id>/  (one run folder per bug)
+#        .../summary.txt (the table printed at the end)
+#        .../summary.csv (the same results, for plots)
+# Columns: tb_ns / sva_ns = simulation time (ns) of the first
+#        testbench / checker error. "end" = found by the end-of-test
+#        coverage check ([HOLE]); "timeout" = the testbench watchdog.
+#        sec = wall-clock seconds for that run.
 # Works with Python 2.7 and Python 3.
 # ============================================================
 from __future__ import print_function
-import os, sys, subprocess
+import os, re, sys, time, subprocess
+from multiprocessing.pool import ThreadPool
 
 SIM_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT    = os.path.dirname(SIM_DIR)
@@ -125,24 +135,46 @@ BUGS = [
   [("    arvalid = 0;  rready = 0;\n", "    rready = 0;\n")]),
 ]
 
-def sim_cmd(sim, rtl, tb, run_dir):
+def sim_cmd(sim, sva, rtl, tb, run_dir):
+    """Command that compiles (and for Xcelium also runs) the test.
+    sva=False leaves the checker file and the SVA_ON define out."""
     if sim == "xrun":
+        checker = ["+define+SVA_ON", SVA] if sva else []
         return ["xrun", "-sv", "-timescale", "1ns/1ps", "-licqueue",
                 "-nowarn", "DLCVAR", "-nowarn", "DLCPTH", "-svseed", SEED,
                 "-cdslib", os.path.join(SIM_DIR, "cds.lib"),
                 "-hdlvar", os.path.join(SIM_DIR, "hdl.var"),
-                PKG, rtl, "+define+SVA_ON", SVA, tb,
+                PKG, rtl] + checker + [tb,
                 "-top", "axi_mem_tb", "-l", "xrun.log"]
-    # verilator: build, then the run is done by run_one()
+    # verilator: build here, the run is done by run_one()
+    checker = ["-DSVA_ON", SVA] if sva else []
     return ["verilator", "--binary", "--timing", "--assert", "--timescale", "1ns/1ps",
-            "-Wno-fatal", "-Wno-WIDTH", "-Wno-UNUSED", "-DSVA_ON",
+            "-Wno-fatal", "-Wno-WIDTH", "-Wno-UNUSED",
             "--top-module", "axi_mem_tb", "-Mdir", os.path.join(run_dir, "obj"),
-            "-o", "simv", PKG, rtl, SVA, tb]
+            "-o", "simv", PKG, rtl] + checker + [tb]
 
-def run_one(sim, rtl, tb, run_dir):
-    """Run the full test once. Returns all printed lines."""
+def xsim_cmds(sva, rtl, tb):
+    """Vivado simulator: compile (xvlog), elaborate (xelab), run (xsim)."""
+    checker = ["-d", "SVA_ON", SVA] if sva else []
+    return [["xvlog", "--sv", PKG, rtl] + checker + [tb],
+            ["xelab", "axi_mem_tb", "-s", "bugsim", "--timescale", "1ns/1ps"],
+            ["xsim", "bugsim", "-R", "-sv_seed", SEED]]
+
+def run_one(sim, sva, rtl, tb, run_dir):
+    """Run the full test once. Returns (all printed lines, wall seconds)."""
+    start = time.time()
+    if sim == "xsim":
+        out = ""
+        for cmd in xsim_cmds(sva, rtl, tb):
+            p = subprocess.Popen(cmd, cwd=run_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            out += p.communicate()[0].decode("utf-8", "replace")
+            if p.returncode != 0 and cmd[0] != "xsim":
+                break                          # compile error: no run
+        with open(os.path.join(run_dir, "run.txt"), "w") as log:
+            log.write(out)
+        return out.splitlines(), time.time() - start
     with open(os.path.join(run_dir, "run.txt"), "w") as log:
-        p = subprocess.Popen(sim_cmd(sim, rtl, tb, run_dir), cwd=run_dir,
+        p = subprocess.Popen(sim_cmd(sim, sva, rtl, tb, run_dir), cwd=run_dir,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         out = p.communicate()[0].decode("utf-8", "replace")
         if sim == "verilator" and p.returncode == 0:
@@ -150,10 +182,21 @@ def run_one(sim, rtl, tb, run_dir):
                                  cwd=run_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             out += p.communicate()[0].decode("utf-8", "replace")
         log.write(out)
-    return out.splitlines()
+    return out.splitlines(), time.time() - start
+
+T_PS = re.compile(r"t=(\d+) ps")
+
+def first_time(msg):
+    """Time of an error message: ns from 't=... ps', else 'end' or 'timeout'."""
+    if not msg:
+        return "-"
+    m = T_PS.search(msg)
+    if m:
+        return str(int(m.group(1)) // 1000)
+    return "timeout" if "timeout" in msg else "end"
 
 def judge(lines):
-    """Verdict, who saw the bug, and the first message."""
+    """Verdict, who saw the bug, first messages and their times."""
     verdict = "NO RESULT"                    # e.g. a compile error
     for l in reversed(lines):
         if l.startswith("PASS") or l.startswith("FAIL"):
@@ -161,66 +204,94 @@ def judge(lines):
             break
     tb_msg  = next((l.strip() for l in lines if "[FAIL]" in l or "[HOLE]" in l or "FAIL: timeout" in l), "")
     sva_msg = next((l.strip() for l in lines if "[SVA] t=" in l), "")
+    sva_msg = sva_msg[sva_msg.find("[SVA] t="):]      # Verilator adds its own prefix
     if tb_msg and sva_msg: seen = "both"
     elif sva_msg:          seen = "checker"
     elif tb_msg:           seen = "testbench"
     else:                  seen = "-"
-    return verdict, seen, (sva_msg or tb_msg)
+    return {"verdict": verdict, "seen": seen, "msg": sva_msg or tb_msg,
+            "tb_ns": first_time(tb_msg), "sva_ns": first_time(sva_msg)}
+
+def plant(bug, rtl_text, tb_text, base):
+    """Write one bug into a copy of its file. Returns (rtl, tb, run_dir)."""
+    bid, which, what, edits = bug
+    text = rtl_text if which == "rtl" else tb_text
+    for old, new in edits:
+        if text.count(old) != 1:
+            raise SystemExit("STOP: bug %s does not match the file (found %d times): %r"
+                             % (bid, text.count(old), old[:60]))
+        text = text.replace(old, new)
+    run_dir = os.path.join(base, bid)
+    if not os.path.isdir(run_dir):
+        os.makedirs(run_dir)
+    fname = os.path.join(run_dir, "axi_mem.sv" if which == "rtl" else "axi_mem_tb.sv")
+    with open(fname, "w") as f:
+        f.write(text)
+    return (fname if which == "rtl" else RTL), (fname if which == "tb" else TB), run_dir
 
 def main():
     args = sys.argv[1:]
-    sim = "xrun"
+    sim, jobs, sva = "xrun", 1, True
     if "--sim" in args:
         i = args.index("--sim"); sim = args[i + 1]; del args[i:i + 2]
+    if "--jobs" in args:
+        i = args.index("--jobs"); jobs = int(args[i + 1]); del args[i:i + 2]
+    if "--no-sva" in args:
+        args.remove("--no-sva"); sva = False
     chosen = [b for b in BUGS if not args or b[0] in args]
-    if not os.path.isdir(OUT):
-        os.makedirs(OUT)
+    base = os.path.join(OUT, "%s_%s" % (sim, "sva" if sva else "tbonly"))
+    if not os.path.isdir(base):
+        os.makedirs(base)
     rtl_text = open(RTL).read()
     tb_text  = open(TB).read()
 
     rows = []
+    csv  = ["id,group,bug,result,seen_by,tb_ns,sva_ns,sec,first_message"]
     def report(line):
-        print(line); rows.append(line)
+        print(line); sys.stdout.flush(); rows.append(line)
 
-    report("Bug injection for axi_mem (Step 3): simulator %s, seed %s" % (sim, SEED))
+    report("Bug injection for axi_mem (Step 3): simulator %s, seed %s, checker %s"
+           % (sim, SEED, "ON" if sva else "OFF (testbench only)"))
     report("Each bug is planted in a copy of the file; the real files are not changed.")
-    base_dir = os.path.join(OUT, "baseline")
+    base_dir = os.path.join(base, "baseline")
     if not os.path.isdir(base_dir):
         os.makedirs(base_dir)
-    v, seen, msg = judge(run_one(sim, RTL, TB, base_dir))
-    report("Baseline (no bug): %s" % v)
-    if v != "PASS":
+    lines, sec = run_one(sim, sva, RTL, TB, base_dir)
+    r = judge(lines)
+    report("Baseline (no bug): %s  (%.0f s)" % (r["verdict"], sec))
+    if r["verdict"] != "PASS":
         report("STOP: the clean design must PASS first. See %s/run.txt" % base_dir)
         sys.exit(1)
-    report("")
-    report("%-4s %-46s %-7s %-9s %s" % ("id", "planted bug", "result", "seen by", "first message"))
 
+    planted = [plant(b, rtl_text, tb_text, base) for b in chosen]   # all edits checked first
+    def work(i):
+        rtl, tb, run_dir = planted[i]
+        lines, sec = run_one(sim, sva, rtl, tb, run_dir)
+        return judge(lines), sec
+
+    report("")
+    report("%-4s %-44s %-7s %-9s %8s %8s %4s  %s" % ("id", "planted bug", "result", "seen by",
+                                                    "tb_ns", "sva_ns", "sec", "first message"))
     caught = 0
-    for bid, which, what, edits in chosen:
-        text = rtl_text if which == "rtl" else tb_text
-        for old, new in edits:
-            if text.count(old) != 1:
-                report("STOP: bug %s does not match the file (found %d times): %r" % (bid, text.count(old), old[:60]))
-                sys.exit(1)
-            text = text.replace(old, new)
-        run_dir = os.path.join(OUT, bid)
-        if not os.path.isdir(run_dir):
-            os.makedirs(run_dir)
-        fname = os.path.join(run_dir, "axi_mem.sv" if which == "rtl" else "axi_mem_tb.sv")
-        with open(fname, "w") as f:
-            f.write(text)
-        rtl = fname if which == "rtl" else RTL
-        tb  = fname if which == "tb" else TB
-        v, seen, msg = judge(run_one(sim, rtl, tb, run_dir))
-        ok = (v == "FAIL")
+    pool = ThreadPool(max(1, jobs))
+    for i, (r, sec) in enumerate(pool.imap(work, range(len(chosen)))):
+        bid, which, what, edits = chosen[i]
+        ok = (r["verdict"] == "FAIL")
         caught += ok
-        result = "CAUGHT" if ok else ("MISSED" if v == "PASS" else "BROKEN")
-        report("%-4s %-46s %-7s %-9s %s" % (bid, what[:46], result, seen, msg[:110]))
+        result = "CAUGHT" if ok else ("MISSED" if r["verdict"] == "PASS" else "BROKEN")
+        report("%-4s %-44s %-7s %-9s %8s %8s %4.0f  %s" % (bid, what[:44], result, r["seen"],
+               r["tb_ns"], r["sva_ns"], sec, r["msg"][:90]))
+        csv.append(",".join([bid, bid.rstrip("0123456789"), '"%s"' % what, result, r["seen"],
+                             r["tb_ns"], r["sva_ns"], "%.1f" % sec,
+                             '"%s"' % r["msg"].replace('"', "'")]))
+    pool.close()
 
     report("")
     report("Caught %d of %d planted bugs" % (caught, len(chosen)))
-    with open(os.path.join(OUT, "summary.txt"), "w") as f:
+    with open(os.path.join(base, "summary.txt"), "w") as f:
         f.write("\n".join(rows) + "\n")
+    with open(os.path.join(base, "summary.csv"), "w") as f:
+        f.write("\n".join(csv) + "\n")
     sys.exit(0 if caught == len(chosen) else 1)
 
 if __name__ == "__main__":
