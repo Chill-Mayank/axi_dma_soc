@@ -43,7 +43,7 @@ The design uses the core AXI feature set with optional AXI5 extensions switched 
 | 1 | Project setup, settings package, run flow | ✅ done ([notes](docs/step1.md)) |
 | 2 | FIFO + unit test | ✅ done ([notes](docs/step2.md)) |
 | 3 | AXI memory subordinate + protocol checker (SVA) + bug injection | ✅ done ([notes](docs/step3.md)) |
-| 4 | DMA read and write engines, control FSM, 4KB burst split | planned |
+| 4 | DMA read and write engines, control FSM, 4KB burst split | 🚧 in progress (spec and verification plan first) |
 | 5 | AXI-Lite registers + interrupt | planned |
 | 6 | Two clocks + async FIFO (CDC) | planned |
 | 7 | Round-robin arbiter + SoC top + smoke test | planned |
@@ -57,7 +57,8 @@ The design uses the core AXI feature set with optional AXI5 extensions switched 
 
 ## TOOLS USED/ Plan to use
 
-- **Simulation:** Cadence Xcelium 20.09, SimVision (waveforms); Icarus Verilog and Verilator on my laptop
+- **Simulation:** Cadence Xcelium 20.09, SimVision (waveforms); Icarus Verilog on my laptop; Verilator 5.020 as a second check
+- **FPGA numbers:** AMD Vivado 2025.2 (PYNQ-Z2 and ZCU104 chips)
 - **Synthesis / layout (later):** Cadence Genus, Conformal, Innovus, gpdk045
 - **Editor and version control:** VS Code, Git, GitHub Desktop
 - **SSH Connection from my mac:** Tabby
@@ -74,6 +75,7 @@ make xrun TEST=pkg_smoke        # run, text output (tests: pkg_smoke, fifo, mem)
 make gui  TEST=mem              # run in SimVision
 make xrun TEST=mem SEED=7       # another random seed
 python3 bug_inject.py           # plant 39 bugs, one at a time; each must FAIL
+python3 bug_inject.py --no-sva  # same bugs with the checker off: 2 are missed
 make clean                      # delete simulation outputs
 ```
 
@@ -89,6 +91,7 @@ ip/mem/rtl/      AXI memory (axi_mem.sv)
 ip/mem/tb/       its self-checking testbench
 ip/mem/sva/      AXI protocol checker (axi_mem_sva.sv)
 sim/             Makefile, setup.csh, run_icarus.sh, bug_inject.py, outputs (sim/out, not committed)
+fpga/synth/      Vivado script for the FPGA cost numbers (no board needed)
 docs/            notes for each step, screenshots (images/), logs (results/)
 ```
 
@@ -96,12 +99,24 @@ docs/            notes for each step, screenshots (images/), logs (results/)
 
 | Test | Simulator | Result |
 |---|---|---|
-| `pkg_smoke` | Xcelium 20.09 | PASS (5/5 checks) |
+| `pkg_smoke` | Xcelium 20.09 | PASS (7/7 checks) |
 | `pkg_smoke` with injected bug (FIFO_DEPTH = 8) | Xcelium 20.09 | FAIL caught as expected |
 | `fifo`: 7 tests, 5 coverage bins | Xcelium 20.09 | PASS |
 | `mem`: 26 tests, 17 coverage bins, 24 SVA rules | Xcelium 20.09 | PASS, no rule broken |
 | `mem` with a planted 4KB mistake (`+BREAK_4K`) | Xcelium 20.09 | FAIL caught by the checker |
 | `mem` bug injection: 39 planted bugs, one at a time | Xcelium 20.09 | 39 of 39 caught |
+| The same 39 bugs with the protocol checker switched off | Xcelium 20.09 | 37 of 39 caught (missed: a burst across 4KB, an X on ARVALID) |
+| The same 39 bugs, checker on | Verilator 5.020 | 38 of 39 caught (missed: the X, because Verilator has no X values) |
+
+**What the checker costs in hardware** (Vivado 2025.2, placed and routed at 100 MHz, timing met; not run on a board yet):
+
+| Design | PYNQ-Z2 (xc7z020), LUT / FF | ZCU104 (xczu7ev), LUT / FF |
+|---|---|---|
+| `axi_mem` (our 256-byte AXI memory) | 211 / 107 | 233 / 107 |
+| AMD AXI Protocol Checker, all checks | 1273 / 1430 | 1224 / 1430 |
+| AMD AXI Protocol Checker, light mode | 1025 / 664 | 993 / 664 |
+
+So the full hardware checker needs about 6 times the LUTs of the small memory it watches (PYNQ-Z2). Our own checker is for simulation only and costs no hardware.
 
 All logs are in [docs/results](docs/results).
 

@@ -17,7 +17,9 @@ The work was done in parts, one commit each:
 | 3C2 | Read side (AR, R); reads and writes at the same time | b900a1b, d88b512, a1b5df5 |
 | 3D1 | Error answers (SLVERR) | 6345b39 |
 | 3D2 | Protocol checker in SVA, attached with `bind` | d8e32e6 |
-| 3D3 | Bug-injection script + these notes | this commit |
+| 3D3 | Bug-injection script + these notes | cf3a9b8 |
+| 3E | FPGA cost: our memory and AMD's AXI Protocol Checker | 318ea87 |
+| 3F | The same 39 bugs with the checker off, and on Verilator | c853540 |
 
 ## 2. What I built
 
@@ -31,7 +33,8 @@ The work was done in parts, one commit each:
 | `ip/mem/mem.f` | File list for the memory block |
 | `sim/Makefile` | New `mem` test, `PLUSARGS=` for run options, clear error for an unknown `TEST` |
 | `sim/cds.lib`, `sim/hdl.var` | The project's own library files (keeps xrun away from the shared `~/cds.lib`) |
-| `sim/bug_inject.py` | Plants 39 bugs one at a time in copies of the files and checks that every one makes the test FAIL |
+| `sim/bug_inject.py` | Plants 39 bugs one at a time in copies of the files and checks that every one makes the test FAIL. Options: `--no-sva` (checker off), `--sim verilator`, `--jobs n` |
+| `fpga/synth/fpga_numbers.tcl` | Vivado script: builds the memory and AMD's checker on two FPGA chips and reports LUT, FF and timing (no board needed) |
 
 ## 3. Key ideas I learned
 
@@ -138,6 +141,14 @@ make xrun TEST=mem SEED=7               # another random seed
 make xrun TEST=mem PLUSARGS=+BREAK_4K   # checker demo: must FAIL
 make gui  TEST=mem                      # SimVision
 python3 bug_inject.py                   # bug injection: 39 bugs, a few minutes
+python3 bug_inject.py --no-sva          # the same bugs with the checker off
+```
+
+FPGA numbers (on the Vivado PC):
+
+```
+cd ~/axi_dma_soc/fpga/synth
+vivado -mode batch -nolog -nojournal -source fpga_numbers.tcl
 ```
 
 The log is written to `sim/out/mem/xrun.log`, and every run overwrites it.
@@ -154,6 +165,10 @@ The log is written to `sim/out/mem/xrun.log`, and every run overwrites it.
 | 3D2 | Demo `+BREAK_4K`: INCR burst from 0xFF8 | FAIL on purpose, 1 rule break | [step3_mem_sva_demo_xcelium.txt](results/step3_mem_sva_demo_xcelium.txt) |
 | 3D3 | + bin "AR taken while a write is open": 17 bins | PASS (80,130 ns); new bin hit 269 times | [step3_mem_final_xcelium.txt](results/step3_mem_final_xcelium.txt) |
 | 3D3 | 39 planted bugs, one at a time | **39 of 39 caught** | [step3_mem_bugs_xcelium.txt](results/step3_mem_bugs_xcelium.txt) |
+| 3F | The same bugs, checker on, with the time of the first error | 39 of 39 caught | [step3_mem_bugs_checker_on_xcelium.txt](results/step3_mem_bugs_checker_on_xcelium.txt) |
+| 3F | The same bugs, checker **off** | **37 of 39 caught** | [step3_mem_bugs_checker_off_xcelium.txt](results/step3_mem_bugs_checker_off_xcelium.txt) |
+| 3F | The same bugs, checker on, on Verilator 5.020 | 38 of 39 caught | [step3_mem_bugs_checker_on_verilator.txt](results/step3_mem_bugs_checker_on_verilator.txt) |
+| 3E | FPGA cost, Vivado 2025.2, two chips, 100 MHz | all designs meet timing | [step3_fpga_cost_vivado.txt](results/step3_fpga_cost_vivado.txt) |
 
 **Final run (3D3), end of the log:**
 
@@ -300,6 +315,55 @@ What the table shows:
   ARVALID = 0 in reset, and an X is not 0. Verilator (2-state, no X) could
   not show this bug; Xcelium (4-state) did.
 
+### What does the checker add? (3F)
+
+I ran the same 39 bugs again with the checker switched off, so only the
+testbench was looking.
+
+| Who sees the bug (checker on, Xcelium) | Bugs |
+|---|---|
+| Testbench only | 23 |
+| Both | 14 |
+| Checker only | 2 (T2, T4) |
+
+- **Without the checker, 2 bugs get through** (37 of 39): T2, a burst across
+  4KB, and T4, an X on ARVALID. In both the data is right and only the rule
+  is broken.
+- **The checker alone would catch only 16 of 39.** It knows the AXI rules, not
+  what the data should be. Both are needed.
+- **On rule bugs the checker is often earlier.** Of the 14 bugs that both see,
+  it reports 5 earlier, 8 at the same time and 1 later (R5, by 5 ns):
+
+| Bug | Checker reports at | Testbench reports at |
+|---|---|---|
+| S6: W beats taken before the address | 45 ns | never, only a timeout |
+| T1: WDATA changes while waiting for WREADY | 55 ns | 715 ns |
+| S4: BVALID high in reset | 5 ns | 45 ns |
+| T3: ARVALID high in reset | 5 ns | 45 ns |
+| S1: BID changes while B waits | 6,325 ns | 6,355 ns |
+
+- **It also names the broken rule.** For T1 the testbench reports wrong data,
+  which looks like a memory bug. The checker says that WDATA changed before
+  WREADY came, which points at the real cause: the testbench.
+- **Verilator misses T4**, because it has only 0 and 1 and no X.
+
+### What does a checker cost in hardware? (3E)
+
+Our checker is for simulation only. AMD has one that can be built into the
+FPGA (AXI Protocol Checker), so I measured how big it is next to our memory.
+Vivado 2025.2, each design alone, placed and routed at 100 MHz:
+
+| Design | PYNQ-Z2 (xc7z020) LUT / FF / slack | ZCU104 (xczu7ev) LUT / FF / slack |
+|---|---|---|
+| `axi_mem` | 211 / 107 / 2.603 ns | 233 / 107 / 7.445 ns |
+| AMD checker, all checks | 1273 / 1430 / 2.558 ns | 1224 / 1430 / 6.720 ns |
+| AMD checker, light mode | 1025 / 664 / 2.872 ns | 993 / 664 / 6.896 ns |
+
+All six meet 100 MHz (slack is positive). None uses block RAM: Vivado builds
+our 256 bytes from LUTs. The full checker needs about 6 times the LUTs and
+13 times the flip-flops of the memory it watches (PYNQ-Z2). These numbers come
+from the tool; nothing has run on a board yet.
+
 ## 8. Problems I hit and how I fixed them
 
 | Problem | Cause | Fix |
@@ -345,6 +409,11 @@ instance, and the same file can be used in formal verification.
 **Your assertions all passed. Are they really running?**
 The checker counts how often each rule was triggered, and a demo run with one
 planted 4KB mistake must fail with that rule's name. Both are in the logs.
+
+**Your testbench catches 37 of 39 bugs without the checker. Why keep the checker?**
+The 2 missed bugs give the right data and still break an AXI rule, so a data
+check cannot see them. On rule bugs the checker also reports earlier and names
+the broken rule, which saves debug time.
 
 **Why X checks on VALID and READY?**
 An X on a handshake signal behaves like 0 or 1 depending on how the code is
