@@ -4,7 +4,7 @@
 |---|---|
 | Block | `dma_engine` (Step 4) |
 | Version | 0.1, 23 Dec 2026 |
-| Status | **Draft, waiting for design review.** No RTL before this page is approved |
+| Status | **Approved, 27 Dec 2026** |
 | Goes with | [Verification plan](../vplan/dma_engine_vplan.md) |
 | Rulebook | ARM IHI 0022 Issue L (AMBA AXI) |
 

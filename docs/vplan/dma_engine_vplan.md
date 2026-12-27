@@ -4,7 +4,7 @@
 |---|---|
 | Block | `dma_engine` (Step 4) |
 | Version | 0.1, 23 Dec 2026 |
-| Status | **Draft, waiting for review together with the [spec](../spec/dma_engine_uarch.md)** |
+| Status | **Approved, 27 Dec 2026** |
 
 This plan says what must be proven, and how, before any RTL exists.
 R1 to R16 are the requirements in section 2 of the spec.
