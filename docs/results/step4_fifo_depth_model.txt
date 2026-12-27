@@ -1,0 +1,24 @@
+Copies of 64 beats. Source and destination each start 0 to 15 beats
+before a 4KB line: 16 x 16 = 256 start pairs for every FIFO depth.
+  depth 16: 240 of 256 start pairs hang
+  depth 17: 224 of 256 start pairs hang
+  depth 18: 208 of 256 start pairs hang
+  depth 19: 192 of 256 start pairs hang
+  depth 20: 176 of 256 start pairs hang
+  depth 21: 160 of 256 start pairs hang
+  depth 22: 144 of 256 start pairs hang
+  depth 23: 128 of 256 start pairs hang
+  depth 24: 112 of 256 start pairs hang
+  depth 25:  96 of 256 start pairs hang
+  depth 26:  80 of 256 start pairs hang
+  depth 27:  64 of 256 start pairs hang
+  depth 28:  48 of 256 start pairs hang
+  depth 29:  32 of 256 start pairs hang
+  depth 30:  16 of 256 start pairs hang
+  depth 31:   0 of 256 start pairs hang
+  depth 32:   0 of 256 start pairs hang
+  depth 33:   0 of 256 start pairs hang
+Wider search: 0 to 63 beats before the line, 10 lengths, 40960 copies.
+  depth 30: 1242 copies hang
+  depth 31:    0 copies hang
+  depth 32:    0 copies hang
